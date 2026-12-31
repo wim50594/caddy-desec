@@ -23,6 +23,19 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check Caddy base-image digests
+        id: base
+        shell: bash
+        run: |
+          runtime_digest=$(docker buildx imagetools inspect caddy:2 --raw | sha256sum | cut -d' ' -f1)
+          builder_digest=$(docker buildx imagetools inspect caddy:2-builder --raw | sha256sum | cut -d' ' -f1)
+          base_key=$(printf '%s\n%s' "$runtime_digest" "$builder_digest" | sha256sum | cut -c1-16)
+          echo "tag=base-$base_key" >> "$GITHUB_OUTPUT"
+          if [[ "${{ github.event_name }}" == "schedule" ]] && docker buildx imagetools inspect "ghcr.io/${{ github.repository }}:base-$base_key" >/dev/null 2>&1; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/metadata-action@v5
         id: meta
         with:
@@ -30,7 +43,9 @@ jobs:
           tags: |
             type=raw,value=latest
             type=sha,prefix=sha-
+            type=raw,value=${{ steps.base.outputs.tag }}
       - uses: docker/build-push-action@v6
+        if: steps.base.outputs.build == 'true'
         with:
           context: .
           platforms: linux/amd64,linux/arm64
